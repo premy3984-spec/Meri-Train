@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="hi-Latn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meri Train - Live Location</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  body{margin:0;font-family:system-ui,sans-serif;background:#f2f4f8;color:#14213d}
+  header{background:#14213d;color:#fff;padding:14px 16px;font-size:20px;font-weight:700}
+  main{max-width:600px;margin:auto;padding:12px}
+  form,.card{background:#fff;border-radius:12px;padding:12px;margin-bottom:12px}
+  input,select,button{font-size:16px;padding:10px;border-radius:8px;border:1px solid #ccd;box-sizing:border-box}
+  input,select{width:100%;margin-bottom:8px}
+  button{width:100%;background:#e85d04;color:#fff;border:0;font-weight:700}
+  #map{height:280px;border-radius:12px;margin-bottom:12px}
+  .stop{display:flex;justify-content:space-between;gap:8px;padding:9px 0;border-bottom:1px solid #eee}
+  .done{opacity:.5}.next{background:#fff3e6;font-weight:700}
+  small{color:#667;display:block}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>🚆 Meri Train</header>
+<main>
+  <form id="f">
+    <input id="train" inputmode="numeric" maxlength="5" placeholder="Train number (jaise 12951)" required>
+    <select id="day">
+      <option value="">Abhi chal rahi train</option>
+      <option value="0">Aaj start hui</option>
+      <option value="1">Kal start hui</option>
+      <option value="2">Parso start hui</option>
+    </select>
+    <button>Location dekho</button>
+    <label><input type="checkbox" id="auto" style="width:auto"> Har 2 minute mein refresh</label>
+  </form>
+  <div id="msg" class="card" hidden></div>
+  <div id="info" class="card" hidden></div>
+  <div id="map" hidden></div>
+  <div id="list" class="card" hidden></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+const time = t => t ? new Date(t).toLocaleTimeString("en-IN", {hour:"2-digit", minute:"2-digit", timeZone:"Asia/Kolkata"}) : "--";
+let map, layer, current = null;
+
+function say(text){ $("msg").textContent = text; $("msg").hidden = !text; }
+
+async function load(){
+  if (!current) return;
+  say("Load ho raha hai...");
+  try {
+    const r = await fetch("/api/live?" + new URLSearchParams(current));
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+    say("");
+    show(d);
+  } catch (e) {
+    say("⚠️ " + (e.message || "Error") + ($("info").hidden ? "" : " (neeche purana data hai)"));
+  }
+}
+
+function show(d){
+  const n = d.next_stop;
+  $("info").hidden = false;
+  $("info").innerHTML = `<b>${esc(d.train_number)} ${esc(d.train_name)}</b>
+    <p>${esc(d.status_text || d.status)}</p>
+    <p>📍 ${esc(d.current_station_name || "Abhi pata nahi")}</p>
+    ${n ? `<p>➡️ Agla stop: <b>${esc(n.station_name)}</b> - ${time(n.eta)} ${n.platform_number ? "(PF " + esc(n.platform_number) + ")" : ""}</p>` : ""}
+    <small>Start date: ${esc(d.journey_date)} · Last report: ${time(d.last_reported_at)}</small>`;
+
+  const stops = (d.stations || []).filter(s => s.is_stopping);
+  $("list").hidden = false;
+  $("list").innerHTML = stops.map(s => `
+    <div class="stop ${s.has_departed ? "done" : ""} ${n && s.sequence === n.sequence ? "next" : ""}">
+      <div>${esc(s.station_name)}<small>${s.platform_number ? "PF " + esc(s.platform_number) : ""}</small></div>
+      <div style="text-align:right">${time(s.eta || s.etd)}
+        <small>Time table: ${time(s.scheduled_arrival || s.scheduled_departure)}</small></div>
+    </div>`).join("");
+
+  if (!window.L) return;
+  const path = (d.stations || []).filter(s => s.latitude != null).map(s => [s.latitude, s.longitude]);
+  const here = d.latitude != null ? [d.latitude, d.longitude] : null;
+  if (!here && !path.length) { $("map").hidden = true; return; }
+  $("map").hidden = false;
+  if (!map) {
+    map = L.map("map");
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {attribution:"© OpenStreetMap"}).addTo(map);
+    layer = L.layerGroup().addTo(map);
+  }
+  map.invalidateSize();
+  layer.clearLayers();
+  if (path.length) L.polyline(path).addTo(layer);
+  if (here) L.marker(here).addTo(layer).bindPopup("Train yahan hai");
+  here ? map.setView(here, 10) : map.fitBounds(path);
+}
+
+$("f").onsubmit = e => {
+  e.preventDefault();
+  current = { train: $("train").value.trim() };
+  const day = $("day").value;
+  if (day !== "") current.date = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Kolkata"})
+    .format(new Date(Date.now() - day * 864e5));
+  $("info").hidden = $("list").hidden = $("map").hidden = true;
+  load();
+};
+setInterval(() => { if ($("auto").checked && !document.hidden) load(); }, 120000);
+</script>
+</body>
+</html>
